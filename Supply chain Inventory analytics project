@@ -1,0 +1,508 @@
+# Project Title
+
+**Supply Chain & Inventory Analytics Platform**
+
+---
+
+# Project Architecture
+
+```text
+ERP / CSV Data
+        │
+        ▼
+SQL Data Warehouse
+        │
+        ▼
+Python ETL Pipeline
+        │
+ ┌──────┼────────┬─────────┐
+ ▼      ▼        ▼         ▼
+EDA   Forecast  Inventory KPI Engine
+       Model     Optimization
+        │
+        ▼
+Power BI Dashboard
+        │
+        ▼
+Business Insights
+```
+
+---
+
+# GitHub Structure
+
+```text
+supply-chain-inventory-analytics/
+│
+├── data/
+│   ├── sales.csv
+│   ├── inventory.csv
+│   ├── suppliers.csv
+│   ├── warehouses.csv
+│   └── shipments.csv
+│
+├── sql/
+│   ├── schema.sql
+│   ├── supply_chain_etl.sql
+│   ├── inventory_analysis.sql
+│   └── logistics_kpis.sql
+│
+├── src/
+│   ├── data_cleaning.py
+│   ├── demand_forecasting.py
+│   ├── inventory_optimization.py
+│   ├── supplier_analysis.py
+│   ├── logistics_kpis.py
+│   ├── stockout_prediction.py
+│   └── dashboard_export.py
+│
+├── models/
+│   ├── xgboost_model.pkl
+│   └── holt_winters.pkl
+│
+├── outputs/
+│   ├── forecast.csv
+│   ├── reorder_points.csv
+│   ├── stockout_risk.csv
+│   └── logistics_metrics.csv
+│
+├── dashboard/
+│   ├── SupplyChainDashboard.pbix
+│   └── screenshots/
+│
+├── notebooks/
+│   └── supply_chain_analysis.ipynb
+│
+├── requirements.txt
+├── main.py
+└── README.md
+```
+
+---
+
+# Dataset Design
+
+## sales.csv
+
+```csv
+Date,SKU_ID,Warehouse_ID,Units_Sold,Revenue
+```
+
+---
+
+## inventory.csv
+
+```csv
+SKU_ID,
+Warehouse_ID,
+Current_Stock,
+Lead_Time_Days,
+Holding_Cost,
+Order_Cost
+```
+
+---
+
+## suppliers.csv
+
+```csv
+Supplier_ID,
+Supplier_Name,
+Region,
+Lead_Time,
+On_Time_Delivery
+```
+
+---
+
+## warehouses.csv
+
+```csv
+Warehouse_ID,
+Location,
+Capacity,
+Utilization
+```
+
+---
+
+## shipments.csv
+
+```csv
+Shipment_ID,
+Supplier_ID,
+Warehouse_ID,
+Dispatch_Date,
+Arrival_Date,
+Quantity
+```
+
+---
+
+# 1. SQL Data Warehouse
+
+## schema.sql
+
+```sql
+CREATE TABLE Sales(
+    Date DATE,
+    SKU_ID VARCHAR(50),
+    Warehouse_ID VARCHAR(50),
+    Units_Sold INT,
+    Revenue FLOAT
+);
+
+CREATE TABLE Inventory(
+    SKU_ID VARCHAR(50),
+    Warehouse_ID VARCHAR(50),
+    Current_Stock INT,
+    Lead_Time_Days INT,
+    Holding_Cost FLOAT
+);
+
+CREATE TABLE Suppliers(
+    Supplier_ID VARCHAR(50),
+    Supplier_Name VARCHAR(255),
+    Region VARCHAR(100)
+);
+```
+
+---
+
+# 2. Automated ETL
+
+## supply_chain_etl.sql
+
+```sql
+CREATE TABLE SupplyChainFact AS
+
+SELECT
+s.Date,
+s.SKU_ID,
+s.Warehouse_ID,
+s.Units_Sold,
+s.Revenue,
+i.Current_Stock,
+i.Lead_Time_Days
+
+FROM Sales s
+
+JOIN Inventory i
+
+ON s.SKU_ID=i.SKU_ID;
+```
+
+---
+
+# 3. Demand Forecasting
+
+## demand_forecasting.py
+
+```python
+import pandas as pd
+import xgboost as xgb
+
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import mean_absolute_percentage_error
+
+df = pd.read_csv("data/sales.csv")
+
+df["Date"] = pd.to_datetime(df["Date"])
+
+df["Month"] = df["Date"].dt.month
+df["Week"] = df["Date"].dt.isocalendar().week
+
+X = df[["Month","Week"]]
+y = df["Units_Sold"]
+
+X_train,X_test,y_train,y_test = train_test_split(
+    X,y,test_size=0.2,random_state=42
+)
+
+model = xgb.XGBRegressor()
+
+model.fit(X_train,y_train)
+
+pred = model.predict(X_test)
+
+accuracy = (
+    1 -
+    mean_absolute_percentage_error(
+        y_test,pred
+    )
+)
+
+print(
+    f"Forecast Accuracy: {accuracy:.2%}"
+)
+```
+
+---
+
+# 4. Holt-Winters Forecast
+
+```python
+from statsmodels.tsa.holtwinters import (
+    ExponentialSmoothing
+)
+
+sales = (
+    df.groupby("Date")
+      ["Units_Sold"]
+      .sum()
+)
+
+model = ExponentialSmoothing(
+    sales,
+    trend="add",
+    seasonal="add",
+    seasonal_periods=12
+)
+
+fit = model.fit()
+
+forecast = fit.forecast(90)
+```
+
+---
+
+# 5. Inventory Optimization
+
+## inventory_optimization.py
+
+```python
+import pandas as pd
+import numpy as np
+
+inventory = pd.read_csv(
+    "data/inventory.csv"
+)
+
+inventory["SafetyStock"] = (
+    1.65 *
+    np.sqrt(
+        inventory["Lead_Time_Days"]
+    ) *
+    inventory["Current_Stock"].std()
+)
+
+inventory["ReorderPoint"] = (
+    inventory["Current_Stock"]
+    +
+    inventory["SafetyStock"]
+)
+
+inventory.to_csv(
+    "outputs/reorder_points.csv",
+    index=False
+)
+```
+
+---
+
+# 6. Stockout Risk Detection
+
+## stockout_prediction.py
+
+```python
+import pandas as pd
+
+inventory = pd.read_csv(
+    "data/inventory.csv"
+)
+
+inventory["StockoutRisk"] = (
+    inventory["Current_Stock"] <
+    inventory["ReorderPoint"]
+)
+
+inventory.to_csv(
+    "outputs/stockout_risk.csv",
+    index=False
+)
+```
+
+---
+
+# 7. Logistics KPI Engine
+
+## logistics_kpis.py
+
+```python
+import pandas as pd
+
+shipments = pd.read_csv(
+    "data/shipments.csv"
+)
+
+otif = (
+    shipments["OnTime"]
+    .mean()
+)
+
+fill_rate = (
+    shipments["DeliveredQty"]
+    .sum()
+    /
+    shipments["OrderedQty"]
+    .sum()
+)
+
+print(
+    f"OTIF: {otif:.2%}"
+)
+
+print(
+    f"Fill Rate: {fill_rate:.2%}"
+)
+```
+
+---
+
+# 8. Supplier Performance Analysis
+
+## supplier_analysis.py
+
+```python
+import pandas as pd
+
+suppliers = pd.read_csv(
+    "data/suppliers.csv"
+)
+
+performance = (
+    suppliers.groupby(
+        "Supplier_Name"
+    )["On_Time_Delivery"]
+    .mean()
+)
+
+performance.sort_values(
+    ascending=False
+).to_csv(
+    "outputs/supplier_performance.csv"
+)
+```
+
+---
+
+# 9. SQL Logistics KPIs
+
+## logistics_kpis.sql
+
+### OTIF
+
+```sql
+SELECT
+AVG(On_Time_Delivery)
+AS OTIF
+FROM Shipments;
+```
+
+### Fill Rate
+
+```sql
+SELECT
+SUM(DeliveredQty)
+/
+SUM(OrderedQty)
+AS FillRate
+
+FROM Shipments;
+```
+
+### Supplier Ranking
+
+```sql
+SELECT
+Supplier_ID,
+AVG(On_Time_Delivery)
+AS Performance
+
+FROM Shipments
+
+GROUP BY Supplier_ID
+
+ORDER BY Performance DESC;
+```
+
+---
+
+# 10. Power BI Dashboard Pages
+
+### Executive Overview
+
+* Total Revenue
+* Forecast Accuracy
+* Inventory Value
+* Stockout Risk
+
+---
+
+### Inventory Dashboard
+
+* Current Inventory
+* Safety Stock
+* Reorder Point
+* ABC Analysis
+
+---
+
+### Demand Forecasting
+
+* SKU Forecast
+* Seasonal Trends
+* Forecast Accuracy
+
+---
+
+### Supplier Analytics
+
+* Supplier Ranking
+* Lead Time Analysis
+* OTIF
+
+---
+
+### Logistics Dashboard
+
+* Fill Rate
+* OTIF
+* Warehouse Utilization
+* Transportation KPIs
+
+---
+
+# Advanced Features (Make It Industry-Level)
+
+### ABC Inventory Classification
+
+```python
+inventory["ABC_Class"] = pd.qcut(
+    inventory["Revenue"],
+    q=3,
+    labels=["C","B","A"]
+)
+```
+
+### XYZ Demand Classification
+
+```python
+cv = (
+    inventory["DemandStd"]
+    /
+    inventory["DemandMean"]
+)
+```
+
+### EOQ (Economic Order Quantity)
+
+EOQ=\sqrt{\frac{2DS}{H}}
+
+Where:
+
+* D = Annual Demand
+* S = Ordering Cost
+* H = Holding Cost
+
+---
